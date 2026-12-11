@@ -1,17 +1,35 @@
-# Бесплатный проект Supabase засыпает после недели без запросов.
-# Раз в сутки делаем один запрос — проект считается живым.
+# Бесплатный проект Supabase засыпает, если за неделю мало запросов к базе.
+# Одного запроса в сутки Supabase не хватило (присылал предупреждения),
+# поэтому каждые 4 часа делаем несколько запросов к разным таблицам.
 # Ключ публичный (тот же, что в index.html), доступ к данным режет RLS.
+#
+# GitHub сам выключает расписание через 60 дней без коммитов в репозитории.
+# Чтобы этого не было, workflow при каждом запуске заново включает сам себя
+# через API GitHub, без лишних коммитов, так что backup.command не мешает.
 name: keepalive
 on:
   schedule:
-    - cron: '17 6 * * *'
+    - cron: '17 */4 * * *'
   workflow_dispatch:
+permissions:
+  actions: write
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
       - name: ping Supabase
+        env:
+          SB_URL: https://wgqrozeqxsnfoiaevcle.supabase.co
+          SB_KEY: sb_publishable_dDRrCczBXPVVCnmJtXPAfg_Sij56yJN
         run: |
-          curl -sS -o /dev/null -w "HTTP %{http_code}\n" \
-            "https://wgqrozeqxsnfoiaevcle.supabase.co/rest/v1/voyages?select=id&limit=1" \
-            -H "apikey: sb_publishable_dDRrCczBXPVVCnmJtXPAfg_Sij56yJN"
+          for t in voyages entries reminders; do
+            code=$(curl -sS -o /dev/null -w "%{http_code}" \
+              "$SB_URL/rest/v1/$t?select=id&limit=1" \
+              -H "apikey: $SB_KEY")
+            echo "$t: HTTP $code"
+            sleep 5
+          done
+      - name: keep schedule enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keepalive.yml/enable"
